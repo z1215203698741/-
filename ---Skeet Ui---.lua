@@ -253,16 +253,23 @@ do
     Library.__RowMeta = setmetatable({}, {__mode = "k"})
     function Library:SetRowVisible(Row, Bool)
         if typeof(Row) ~= "Instance" or not Row:IsA("GuiObject") then return end
+        Bool = Bool and true or false
         local meta = Library.__RowMeta[Row]
         if not meta then
-            meta = { Size = Row.Size, Hidden = not Row.Visible and true or false }
-            if Row.Visible then
-                meta.Hidden = false
+            local Orig = Row.Size
+            if Orig.Y.Offset <= 0 and Row.Visible then
+                Orig = UDim2.new(Orig.X.Scale, Orig.X.Offset, 0, 31)
             end
+            meta = { Size = Orig, Hidden = (not Row.Visible) and true or false }
             Library.__RowMeta[Row] = meta
         end
+        if meta.Tween then
+            pcall(function() meta.Tween:Cancel() end)
+            meta.Tween = nil
+        end
+        local TI = TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
         if Bool then
-            if meta.Hidden then
+            if meta.Hidden or not Row.Visible then
                 meta.Hidden = false
                 pcall(function()
                     Library:Fade(true, Library:GetObjectsTable(Row), Row, 0.075)
@@ -270,19 +277,34 @@ do
                 Row.Active = false
                 Row.Visible = true
                 Row.Size = UDim2.new(meta.Size.X.Scale, meta.Size.X.Offset, 0, 0)
-                Library:TweenObject(Row, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = meta.Size})
+                local Tw = TweenService:Create(Row, TI, { Size = meta.Size })
+                meta.Tween = Tw
+                Library.Tweens[#Library.Tweens + 1] = Tw
+                Library:Connection(Tw.Completed, function()
+                    if meta.Tween == Tw then meta.Tween = nil end
+                end)
+                Tw:Play()
+            else
+                Row.Visible = true
+                Row.Size = meta.Size
+                meta.Hidden = false
             end
         else
-            if not meta.Hidden then
+            if not meta.Hidden or Row.Visible then
                 meta.Hidden = true
                 pcall(function()
                     Library:Fade(false, Library:GetObjectsTable(Row), Row, 0.075)
                 end)
-                Library:TweenObject(Row, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = UDim2.new(meta.Size.X.Scale, meta.Size.X.Offset, 0, 0)}, function()
+                local Tw = TweenService:Create(Row, TI, { Size = UDim2.new(meta.Size.X.Scale, meta.Size.X.Offset, 0, 0) })
+                meta.Tween = Tw
+                Library.Tweens[#Library.Tweens + 1] = Tw
+                Library:Connection(Tw.Completed, function()
+                    if meta.Tween == Tw then meta.Tween = nil end
                     if Library.__RowMeta[Row] and Library.__RowMeta[Row].Hidden then
                         Row.Visible = false
                     end
                 end)
+                Tw:Play()
             end
         end
     end
@@ -569,10 +591,7 @@ do
         local Config = {}
         for Index, Value in Library.Flags do
             if Value.Get and not string.find(Index, "_Status") then
-                local okGet, Got = pcall(Value.Get, Value)
-                if not okGet then
-                    continue
-                end
+                local Got = Value:Get()
                 if Value.RegKeybind ~= nil and typeof(Value.Toggle) == "table" then
                     Config[Index] = {Key = Got, State = Value.Toggle.State, Mode = Value.Mode}
                 elseif typeof(Got) == "table" and Got.Color and Got.Transparency then
@@ -1904,7 +1923,6 @@ do
                 Library:SetRowVisible(KeybindObject, Bool)
             end
             function Keybind:Set(Key)
-                if Keybind.Hiding then return end
                 if typeof(Key) == "boolean" then return end
                 if typeof(Key) == "table" and Key.Key ~= nil then
                     local RestoreState = typeof(Key.State) == "boolean" and Key.State or nil
@@ -1968,7 +1986,6 @@ do
                 KeybindObject.Size = UDim2.new(0, KeybindObject.TextBounds.X + 2, 0, 7)
             end
             function Keybind:Toggle(Bool)
-                if Keybind.Hiding then return end
                 if Bool == nil then
                     Keybind.State = not Keybind.State
                 else
@@ -2265,7 +2282,7 @@ do
                 end)
             end)
             Library:Connection(UserInputService.InputBegan, function(Input, Proccessed)
-                if Proccessed then return end
+                if UserInputService:GetFocusedTextBox() then return end
                 if (Input.UserInputType == Enum.UserInputType.Keyboard and Keybind.Keybind ~= "[-]" and Input.KeyCode == Keybind.RegKeybind) or (Input.UserInputType == Enum.UserInputType.MouseButton1 and Keybind.Keybind == "MB1") or (Input.UserInputType == Enum.UserInputType.MouseButton2 and Keybind.Keybind == "MB2") or (Input.UserInputType == Enum.UserInputType.MouseButton3 and Keybind.Keybind == "MMB") then
                     if Keybind.Mode == "Always on" then
                         Keybind:Toggle(true)
@@ -2275,7 +2292,7 @@ do
                 end
             end)
             Library:Connection(UserInputService.InputEnded, function(Input, Proccessed)
-                if Proccessed then return end
+                if UserInputService:GetFocusedTextBox() then return end
                 if Keybind.Mode == "On hotkey" then
                     if (Input.UserInputType == Enum.UserInputType.Keyboard and Keybind.Keybind ~= "[-]" and Input.KeyCode == Keybind.RegKeybind) or (Input.UserInputType == Enum.UserInputType.MouseButton1 and Keybind.Keybind == "MB1") or (Input.UserInputType == Enum.UserInputType.MouseButton2 and Keybind.Keybind == "MB2") or (Input.UserInputType == Enum.UserInputType.MouseButton3 and Keybind.Keybind == "MMB") then
                         Keybind:Toggle()
@@ -2435,7 +2452,7 @@ do
             BackgroundColor3 = Color3.fromRGB(12, 12, 12),
             Parent = Library.UI.ScreenGUI
         })
-        local MultiBoxMain = Library:CreateObject("Frame", {
+        local MultiBoxMain = Library:CreateObject("ScrollingFrame", {
             Name = "MultiBoxMain",
             Position = UDim2.new(0, 1, 0, 1),
             BorderColor3 = Color3.fromRGB(0, 0, 0),
@@ -2443,6 +2460,12 @@ do
             BorderSizePixel = 0,
             ZIndex = 10,
             ClipsDescendants = true,
+            ScrollBarThickness = 6,
+            ScrollBarImageTransparency = 0,
+            ScrollBarImageColor3 = Color3.fromRGB(150, 185, 255),
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
             BackgroundColor3 = Color3.fromRGB(35, 35, 35),
             Parent = MultiBoxMainOutline
         })
@@ -2454,14 +2477,37 @@ do
         })
         do
             function MultiBox:Set(Values)
-                for Index, Item in MultiBox.AllItems do
-                    if not table.find(Values, Index) then
-                        MultiBox.Items[Index] = false
-                    else
-                        MultiBox.Items[Index] = true
+                if typeof(Values) ~= "table" then Values = {} end
+                local Want = {}
+                for _, V in ipairs(Values) do
+                    if typeof(V) == "string" or typeof(V) == "number" then
+                        Want[tostring(V)] = true
                     end
-                    Item:Toggle()
                 end
+                for Index, Item in MultiBox.AllItems do
+                    local Should = Want[tostring(Index)] == true
+                    if Should and not Item.Active then
+                        MultiBox.Items[Index] = true
+                        Item:Activate()
+                    elseif not Should and Item.Active then
+                        MultiBox.Items[Index] = false
+                        Item:Deactivate()
+                    end
+                    MultiBox.Items[Index] = Should
+                end
+                local Selected = {}
+                if type(Options.Content) == "table" then
+                    for _, V in ipairs(Options.Content) do
+                        if typeof(V) == "string" and Want[V] then
+                            Selected[#Selected + 1] = V
+                        end
+                    end
+                end
+                MultiBox.SelectedOrder = Selected
+                MultiBox.Value = Selected
+                Library.Flags[Options.Flag] = MultiBox
+                MultiBoxValue_5.Text = Library:ClampString(table.concat(Selected, ", "), MultiBoxMain.AbsoluteSize.X - MultiBoxArrow.AbsoluteSize.X - 4)
+                Options.Callback(MultiBox.Value)
             end
             function MultiBox:Get()
                 return MultiBox.Value
@@ -2476,6 +2522,7 @@ do
                     Hovering = false,
                 }
                 MultiBox.Items[Value] = Item
+                MultiBox.AllItems[Value] = Item
                 local Inactive = Library:CreateObject("TextLabel", {
                     FontFace = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Regular, Enum.FontStyle.Normal),
                     TextColor3 = Color3.fromRGB(208, 208, 208),
@@ -2622,10 +2669,10 @@ do
                     Library.Objects[MultiBoxMainOutline] = {MultiBoxMainOutline, OldValues[2], false}
                     if Fast then
                         Library:Fade(true, Library:GetObjectsTable(MultiBoxMainOutline, true), MultiBoxMainOutline, 0)
-                        MultiBoxMainOutline.Size = UDim2.new(0, MultiBoxOutline_5.AbsoluteSize.X, 0, (#Options.Content * 20) + 2)
+                        MultiBoxMainOutline.Size = UDim2.new(0, MultiBoxOutline_5.AbsoluteSize.X, 0, math.min((#Options.Content * 20) + 2, math.max(110, math.min((Library.UI.MainUI and Library.UI.MainUI.AbsoluteSize.Y or Camera.ViewportSize.Y) * 0.55, Camera.ViewportSize.Y * 0.45, Camera.ViewportSize.Y - MultiBoxOutline_5.AbsolutePosition.Y - GuiService:GetGuiInset().Y - 20))))
                     else
                         Library:Fade(true, Library:GetObjectsTable(MultiBoxMainOutline, true), MultiBoxMainOutline, 0.1)
-                        Library:TweenObject(MultiBoxMainOutline, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = UDim2.new(0, MultiBoxOutline_5.AbsoluteSize.X, 0, (#Options.Content * 20) + 2)})
+                        Library:TweenObject(MultiBoxMainOutline, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = UDim2.new(0, MultiBoxOutline_5.AbsoluteSize.X, 0, math.min((#Options.Content * 20) + 2, math.max(110, math.min((Library.UI.MainUI and Library.UI.MainUI.AbsoluteSize.Y or Camera.ViewportSize.Y) * 0.55, Camera.ViewportSize.Y * 0.45, Camera.ViewportSize.Y - MultiBoxOutline_5.AbsolutePosition.Y - GuiService:GetGuiInset().Y - 20))))})
                     end
                 end
                 MultiBox.Open = not MultiBox.Open
@@ -2708,6 +2755,7 @@ do
         if Options.Hiding then
             MultiBox:SetVisible(false)
         end
+        MultiBox:Toggle(true)
         MultiBox:Toggle(true)
         return MultiBox
     end
@@ -2868,9 +2916,11 @@ do
             BorderSizePixel = 0,
             ZIndex = 10,
             ClipsDescendants = true,
-            ScrollBarThickness = 3,
-            ScrollBarImageColor3 = Color3.fromRGB(65, 65, 65),
+            ScrollBarThickness = 6,
+            ScrollBarImageTransparency = 0,
+            ScrollBarImageColor3 = Color3.fromRGB(150, 185, 255),
             CanvasSize = UDim2.new(0, 0, 0, 0),
+            ScrollingDirection = Enum.ScrollingDirection.Y,
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             BackgroundColor3 = Color3.fromRGB(35, 35, 35),
             Parent = DropdownMainOutline
@@ -3021,10 +3071,10 @@ do
                     DropdownMain.CanvasPosition = Vector2.zero
                     if Fast then
                         Library:Fade(true, Library:GetObjectsTable(DropdownMainOutline, true), DropdownMainOutline, 0)
-                        DropdownMainOutline.Size = UDim2.new(0, DropdownOutline_5.AbsoluteSize.X, 0, math.min(ItemCount * 20 + 2, Camera.ViewportSize.Y - 80))
+                        DropdownMainOutline.Size = UDim2.new(0, DropdownOutline_5.AbsoluteSize.X, 0, math.min(ItemCount * 20 + 2, math.max(110, math.min((Library.UI.MainUI and Library.UI.MainUI.AbsoluteSize.Y or Camera.ViewportSize.Y) * 0.55, Camera.ViewportSize.Y * 0.45, Camera.ViewportSize.Y - DropdownOutline_5.AbsolutePosition.Y - GuiService:GetGuiInset().Y - 20))))
                     else
                         Library:Fade(true, Library:GetObjectsTable(DropdownMainOutline, true), DropdownMainOutline, 0.1)
-                        Library:TweenObject(DropdownMainOutline, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = UDim2.new(0, DropdownOutline_5.AbsoluteSize.X, 0, math.min(ItemCount * 20 + 2, Camera.ViewportSize.Y - 80))})
+                        Library:TweenObject(DropdownMainOutline, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = UDim2.new(0, DropdownOutline_5.AbsoluteSize.X, 0, math.min(ItemCount * 20 + 2, math.max(110, math.min((Library.UI.MainUI and Library.UI.MainUI.AbsoluteSize.Y or Camera.ViewportSize.Y) * 0.55, Camera.ViewportSize.Y * 0.45, Camera.ViewportSize.Y - DropdownOutline_5.AbsolutePosition.Y - GuiService:GetGuiInset().Y - 20))))})
                     end
                 end
                 Dropdown.Open = not Dropdown.Open
@@ -3331,7 +3381,7 @@ do
             return typeof(Value) == "string" and Value or ("%.14g"):format(Value)
         end
         local function SetValue(Value, IgnoreLimit)
-            if (not Value) then return end
+            if (not Value) or Slider.Hiding then return end
             local OriginalValue = Value
             if Options.OverrideLimit and IgnoreLimit then
                 Value = Value and math.max(Options.Decimal * math.round(tonumber(Value) / Options.Decimal), Options.Min) or 0
@@ -3340,17 +3390,13 @@ do
             end
 
             local ValueText = Options.Disable[1] and ((Value <= Options.Disable[2] or Value >= Options.Disable[3]) and Options.Disable[1]) or tostring(GetValue(Value)) .. Options.Ending
-            if not Slider.Hiding then
-                SliderValue.Text = "<b>" .. ValueText .. "</b>"
-            end
+            SliderValue.Text = "<b>" .. ValueText .. "</b>"
             if Value ~= Slider.CurrentValue then
                 Slider.CurrentValue = Value
-                if not Slider.Hiding then
-                    local DisplayValue = math.min(Value, Options.Max)
-                    Library:TweenObject(SliderDrag, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = UDim2.new((DisplayValue - Options.Min) / (Options.Max - Options.Min), 0, 1, 0)})
-                    SliderValue.Size = UDim2.fromOffset(SliderValue.TextBounds.X, SliderValue.TextBounds.Y)
-                    SliderValue.Position = UDim2.new(1, SliderValue.TextBounds.X / 2, 0, -4)
-                end
+                local DisplayValue = math.min(Value, Options.Max)
+                Library:TweenObject(SliderDrag, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = UDim2.new((DisplayValue - Options.Min) / (Options.Max - Options.Min), 0, 1, 0)})
+                SliderValue.Size = UDim2.fromOffset(SliderValue.TextBounds.X, SliderValue.TextBounds.Y)
+                SliderValue.Position = UDim2.new(1, SliderValue.TextBounds.X / 2, 0, -4)
             end
             Library.Flags[Options.Flag] = Slider
             Options.Callback(tonumber(GetValue(Value)))
@@ -3367,7 +3413,10 @@ do
         end
         function Slider:Set(Value)
             if not Value then return end
+            local __WasHiding = Slider.Hiding
+            Slider.Hiding = false
             SetValue(Value, Options.OverrideLimit)
+            Slider.Hiding = __WasHiding
         end
         function Slider:GetName()
             return Options.Name
@@ -4045,7 +4094,7 @@ do
             Parent = ListMain
         })
         local ListScrolling = Library:CreateObject("ScrollingFrame", {
-            ScrollBarImageColor3 = Color3.fromRGB(65, 65, 65),
+            ScrollBarImageColor3 = Color3.fromRGB(150, 185, 255),
             MidImage = "rbxassetid://158362264",
             Active = true,
             BorderColor3 = Color3.fromRGB(0, 0, 0),
@@ -4352,7 +4401,7 @@ do
             Parent = GridOutline,
         })
         local GridScrolling = Library:CreateObject("ScrollingFrame", {
-            ScrollBarImageColor3 = Color3.fromRGB(65, 65, 65),
+            ScrollBarImageColor3 = Color3.fromRGB(150, 185, 255),
             MidImage = "rbxassetid://158362264",
             Active = true,
             BorderColor3 = Color3.fromRGB(0, 0, 0),
@@ -4413,12 +4462,6 @@ do
                     Grid.SelectedRarity = nil
                 end
                 Library.Flags[Options.Flag] = Grid
-            end
-            function Grid:Set(name)
-                Grid:SetSelected(name)
-                if name and Grid.Cells[name] then
-                    pcall(Options.Callback, name)
-                end
             end
             function Grid:AddItem(Item)
                 if not Item or not Item.Name or Grid.Cells[Item.Name] then return end
@@ -5642,7 +5685,7 @@ do
                     Parent = SectionOutline
                 })
                 local SectionScrolling = Library:CreateObject("ScrollingFrame", {
-                    ScrollBarImageColor3 = Color3.fromRGB(65, 65, 65),
+                    ScrollBarImageColor3 = Color3.fromRGB(150, 185, 255),
                     MidImage = "rbxassetid://158362264",
                     Active = true,
                     BorderColor3 = Color3.fromRGB(0, 0, 0),
@@ -5665,7 +5708,7 @@ do
                 })
                 local UIPadding_8 = Library:CreateObject("UIPadding", {
                     PaddingTop = UDim.new(0, 19),
-                    PaddingBottom = UDim.new(0, 10),
+                    PaddingBottom = UDim.new(0, 34),
                     PaddingRight = UDim.new(0, 18),
                     PaddingLeft = UDim.new(0, 18),
                     Parent = SectionScrolling
@@ -6949,6 +6992,7 @@ do
                 CanUse = true,
                 Tick = tick(),
                 RefreshTick = tick(),
+                Position = (Library.UI and Library.UI.WatermarkPosition) or "Top Right",
             }
             local MainWatermark = Library:CreateObject("Frame", {
                 Name = "Watermark",
@@ -7011,14 +7055,37 @@ do
             }, true)
             do
                 function Library:ToggleWatermark(State)
-                    Watermark.CanUse = State
-                    MainWatermark.Visible = State
+                    Watermark.CanUse = State and true or false
+                    MainWatermark.Visible = Watermark.CanUse
+                end
+                function Library:SetWatermarkEnabled(State)
+                    Library:ToggleWatermark(State)
+                end
+                function Library:SetWatermarkPosition(Pos)
+                    Watermark.Position = tostring(Pos or "Top Right")
+                    if Library.UI then Library.UI.WatermarkPosition = Watermark.Position end
+                    Library:UpdateWatermark(WatermarkText.Text)
+                end
+                function Library:DestroyWatermark()
+                    Watermark.CanUse = false
+                    MainWatermark.Visible = false
                 end
                 function Library:UpdateWatermark(Text)
                     if Watermark.CanUse and not MainWatermark.Visible then MainWatermark.Visible = true end
                     WatermarkText.Text = tostring(Text)
-                    MainWatermark.Size = UDim2.new(0, WatermarkText.TextBounds.X + 44, 0, MainWatermark.Size.Y.Offset)
-                    MainWatermark.Position = UDim2.new(1, -(MainWatermark.Size.X.Offset) - 5, 0, 5)
+                    local W = math.floor(WatermarkText.TextBounds.X + 44)
+                    local H = MainWatermark.Size.Y.Offset
+                    MainWatermark.Size = UDim2.new(0, W, 0, H)
+                    local Pos = tostring(Watermark.Position or "Top Right")
+                    local Map = {
+                        ["Top Right"] = UDim2.new(1, -W - 5, 0, 5),
+                        ["Top Left"] = UDim2.new(0, 5, 0, 5),
+                        ["Top"] = UDim2.new(0.5, -math.floor(W / 2), 0, 5),
+                        ["Bottom Left"] = UDim2.new(0, 5, 1, -H - 5),
+                        ["Bottom Right"] = UDim2.new(1, -W - 5, 1, -H - 5),
+                        ["Bottom"] = UDim2.new(0.5, -math.floor(W / 2), 1, -H - 5),
+                    }
+                    MainWatermark.Position = Map[Pos] or Map["Top Right"]
                 end
             end
             local R, G, B = Library.Theme.Default.Accent.R * 255, Library.Theme.Default.Accent.G * 255, Library.Theme.Default.Accent.B * 255
@@ -7030,7 +7097,7 @@ do
             })
             do
                 Library:Connection(RunService.PostSimulation, function()
-                    if Library.UI.Initialized and MainWatermark.Visible then
+                    if Library.UI.Initialized and Watermark.CanUse and MainWatermark.Visible then
                         local R, G, B = Library.Theme.Default.Accent.R * 255, Library.Theme.Default.Accent.G * 255, Library.Theme.Default.Accent.B * 255
                         local FPS = math.floor(1 / math.abs(Watermark.Tick - tick()))
                         Watermark.Tick = tick()
@@ -7635,7 +7702,9 @@ do
         end
         function Library:Init()
             Library.UI.Initialized = true
-            Library:CreateWatermark()
+            if not (Library.UI and Library.UI.AutoWatermark == false) then
+                Library:CreateWatermark()
+            end
             Library:Connection(Camera:GetPropertyChangedSignal("ViewportSize"), function()
                 Viewport = Camera.ViewportSize
                 Outline.Position = UDim2.fromOffset((Viewport.X / 2) - (Outline.Size.X.Offset / 2), (Viewport.Y / 2) - (Outline.Size.Y.Offset / 2))
